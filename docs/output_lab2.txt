@@ -1,0 +1,419 @@
+===== PART 1: LOAD BALANCING (round-robin over 2 catalog replicas) =====
+
+--- disable cache to see the load balancer alone ---
+POST :5000/admin/cache/off -> HTTP 200
+{
+  "capacity": 100,
+  "enabled": false,
+  "evictions": 0,
+  "hit_ratio": 0.333,
+  "hits": 1,
+  "invalidations": 2,
+  "misses": 2,
+  "size": 1
+}
+
+--- info 3, request 1 (note the alternating replica) ---
+GET :5000/info/3 -> HTTP 200   [X-Cache: BYPASS, served by: http://catalog1:5001]
+{
+  "price": 40.0,
+  "quantity": 8,
+  "title": "Xen and the Art of Surviving Undergraduate School"
+}
+
+--- info 3, request 2 (note the alternating replica) ---
+GET :5000/info/3 -> HTTP 200   [X-Cache: BYPASS, served by: http://catalog2:5001]
+{
+  "price": 40.0,
+  "quantity": 8,
+  "title": "Xen and the Art of Surviving Undergraduate School"
+}
+
+--- info 3, request 3 (note the alternating replica) ---
+GET :5000/info/3 -> HTTP 200   [X-Cache: BYPASS, served by: http://catalog1:5001]
+{
+  "price": 40.0,
+  "quantity": 8,
+  "title": "Xen and the Art of Surviving Undergraduate School"
+}
+
+--- info 3, request 4 (note the alternating replica) ---
+GET :5000/info/3 -> HTTP 200   [X-Cache: BYPASS, served by: http://catalog2:5001]
+{
+  "price": 40.0,
+  "quantity": 8,
+  "title": "Xen and the Art of Surviving Undergraduate School"
+}
+
+--- enable cache again ---
+POST :5000/admin/cache/on -> HTTP 200
+{
+  "capacity": 100,
+  "enabled": true,
+  "evictions": 0,
+  "hit_ratio": 0.333,
+  "hits": 1,
+  "invalidations": 2,
+  "misses": 2,
+  "size": 1
+}
+
+--- clear cache ---
+POST :5000/admin/cache/clear -> HTTP 200
+{
+  "capacity": 100,
+  "enabled": true,
+  "evictions": 0,
+  "hit_ratio": 0.333,
+  "hits": 1,
+  "invalidations": 2,
+  "misses": 2,
+  "size": 0
+}
+
+===== PART 2: CACHING (new books 5-7 included) =====
+
+--- search topic 'spring break' (miss) ---
+GET :5000/search/spring%20break -> HTTP 200   [X-Cache: MISS, served by: http://catalog1:5001]
+[
+  {
+    "id": 7,
+    "title": "Spring in the Pioneer Valley"
+  }
+]
+
+--- search topic 'undergraduate school' (miss) ---
+GET :5000/search/undergraduate%20school -> HTTP 200   [X-Cache: MISS, served by: http://catalog2:5001]
+[
+  {
+    "id": 3,
+    "title": "Xen and the Art of Surviving Undergraduate School"
+  },
+  {
+    "id": 4,
+    "title": "Cooking for the Impatient Undergrad"
+  },
+  {
+    "id": 5,
+    "title": "How to finish Project 3 on time"
+  },
+  {
+    "id": 6,
+    "title": "Why theory classes are so hard"
+  }
+]
+
+--- info 5 - first time: MISS ---
+GET :5000/info/5 -> HTTP 200   [X-Cache: MISS, served by: http://catalog1:5001]
+{
+  "price": 45.0,
+  "quantity": 10,
+  "title": "How to finish Project 3 on time"
+}
+
+--- info 5 - second time: HIT (no backend call) ---
+GET :5000/info/5 -> HTTP 200   [X-Cache: HIT, served by: cache]
+{
+  "price": 45.0,
+  "quantity": 10,
+  "title": "How to finish Project 3 on time"
+}
+
+--- cache statistics ---
+GET :5000/admin/stats -> HTTP 200
+{
+  "capacity": 100,
+  "enabled": true,
+  "evictions": 0,
+  "hit_ratio": 0.286,
+  "hits": 2,
+  "invalidations": 2,
+  "misses": 5,
+  "size": 3
+}
+
+===== PART 3: CONSISTENCY (invalidate on write) =====
+
+--- purchase 5 (order replica 1 or 2) ---
+POST :5000/purchase/5 -> HTTP 200   [X-Cache: BYPASS, served by: http://order2:5002]
+{
+  "message": "bought book How to finish Project 3 on time",
+  "order_id": "e6f3c7a028384bc68c5f1adb4ce57b83",
+  "success": true
+}
+
+--- info 5 after purchase: MISS (entry was invalidated) and stock decreased ---
+GET :5000/info/5 -> HTTP 200   [X-Cache: MISS, served by: http://catalog2:5001]
+{
+  "price": 45.0,
+  "quantity": 9,
+  "title": "How to finish Project 3 on time"
+}
+
+--- info 5 again: HIT ---
+GET :5000/info/5 -> HTTP 200   [X-Cache: HIT, served by: cache]
+{
+  "price": 45.0,
+  "quantity": 9,
+  "title": "How to finish Project 3 on time"
+}
+
+--- purchase 5 again (other order replica) ---
+POST :5000/purchase/5 -> HTTP 200   [X-Cache: BYPASS, served by: http://order1:5002]
+{
+  "message": "bought book How to finish Project 3 on time",
+  "order_id": "3dba0717191846f3a223eec4a36c5341",
+  "success": true
+}
+
+--- info 5: MISS again, stock decreased again ---
+GET :5000/info/5 -> HTTP 200   [X-Cache: MISS, served by: http://catalog1:5001]
+{
+  "price": 45.0,
+  "quantity": 8,
+  "title": "How to finish Project 3 on time"
+}
+
+===== PART 4: REPLICATION =====
+
+--- update 7 (+5 stock, price 28.0) sent to the BACKUP replica :5011 ---
+PUT :5011/update/7 -> HTTP 200
+{
+  "price": 28.0,
+  "quantity": 14,
+  "timing_ms": {
+    "invalidate": 6.82,
+    "replicate": 30.06,
+    "total": 66.13
+  },
+  "title": "Spring in the Pioneer Valley"
+}
+
+--- catalog replica 1 (primary) directly ---
+GET :5001/info/7 -> HTTP 200
+{
+  "price": 28.0,
+  "quantity": 14,
+  "title": "Spring in the Pioneer Valley"
+}
+
+--- catalog replica 2 (backup) directly: same data ---
+GET :5011/info/7 -> HTTP 200
+{
+  "price": 28.0,
+  "quantity": 14,
+  "title": "Spring in the Pioneer Valley"
+}
+
+--- through the front end: fresh value ---
+GET :5000/info/7 -> HTTP 200   [X-Cache: MISS, served by: http://catalog2:5001]
+{
+  "price": 28.0,
+  "quantity": 14,
+  "title": "Spring in the Pioneer Valley"
+}
+
+===== PART 5: OUT OF STOCK / NOT FOUND =====
+
+--- purchase unknown book 99 ---
+POST :5000/purchase/99 -> HTTP 404   [X-Cache: BYPASS, served by: http://order2:5002]
+{
+  "error": "item not found"
+}
+
+--- info unknown book 99 ---
+GET :5000/info/99 -> HTTP 404   [X-Cache: MISS, served by: http://catalog1:5001]
+{
+  "error": "item not found"
+}
+
+===== SERVER LOGS =====
+
+----- FRONTEND LOG -----
+ * Serving Flask app 'app'
+ * Debug mode: off
+2026-12-13 19:18:28,428 [FRONTEND] [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:5000
+ * Running on http://172.19.0.6:5000
+2026-12-13 19:18:28,428 [FRONTEND] [33mPress CTRL+C to quit[0m
+2026-12-13 19:18:48,616 [FRONTEND] info 1 -> cache MISS -> http://catalog1:5001
+2026-12-13 19:18:48,616 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:18:48] "GET /info/1 HTTP/1.1" 200 -
+2026-12-13 19:18:48,719 [FRONTEND] info 1 -> cache HIT
+2026-12-13 19:18:48,720 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:18:48] "GET /info/1 HTTP/1.1" 200 -
+2026-12-13 19:18:48,835 [FRONTEND] invalidate item 1 (was cached: True)
+2026-12-13 19:18:48,836 [FRONTEND] 172.19.0.3 - - [13/Dec/2026 19:18:48] "POST /invalidate/1 HTTP/1.1" 200 -
+2026-12-13 19:18:48,901 [FRONTEND] invalidate item 1 (was cached: False)
+2026-12-13 19:18:48,901 [FRONTEND] 172.19.0.3 - - [13/Dec/2026 19:18:48] "POST /invalidate/1 HTTP/1.1" 200 -
+2026-12-13 19:18:48,928 [FRONTEND] purchase 1 -> http://order1:5002 (HTTP 200)
+2026-12-13 19:18:48,929 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:18:48] "POST /purchase/1 HTTP/1.1" 200 -
+2026-12-13 19:18:49,945 [FRONTEND] info 1 -> cache MISS -> http://catalog2:5001
+2026-12-13 19:18:49,946 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:18:49] "GET /info/1 HTTP/1.1" 200 -
+2026-12-13 19:19:37,571 [FRONTEND] admin: cache off
+2026-12-13 19:19:37,572 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:37] "POST /admin/cache/off HTTP/1.1" 200 -
+2026-12-13 19:19:37,619 [FRONTEND] info 3 -> cache BYPASS -> http://catalog1:5001
+2026-12-13 19:19:37,620 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:37] "GET /info/3 HTTP/1.1" 200 -
+2026-12-13 19:19:37,652 [FRONTEND] info 3 -> cache BYPASS -> http://catalog2:5001
+2026-12-13 19:19:37,653 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:37] "GET /info/3 HTTP/1.1" 200 -
+2026-12-13 19:19:37,684 [FRONTEND] info 3 -> cache BYPASS -> http://catalog1:5001
+2026-12-13 19:19:37,685 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:37] "GET /info/3 HTTP/1.1" 200 -
+2026-12-13 19:19:37,723 [FRONTEND] info 3 -> cache BYPASS -> http://catalog2:5001
+2026-12-13 19:19:37,723 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:37] "GET /info/3 HTTP/1.1" 200 -
+2026-12-13 19:19:37,735 [FRONTEND] admin: cache on
+2026-12-13 19:19:37,736 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:37] "POST /admin/cache/on HTTP/1.1" 200 -
+2026-12-13 19:19:37,745 [FRONTEND] admin: cache clear
+2026-12-13 19:19:37,746 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:37] "POST /admin/cache/clear HTTP/1.1" 200 -
+2026-12-13 19:19:37,781 [FRONTEND] search 'spring break' -> cache MISS -> http://catalog1:5001
+2026-12-13 19:19:37,781 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:37] "GET /search/spring%20break HTTP/1.1" 200 -
+2026-12-13 19:19:37,806 [FRONTEND] search 'undergraduate school' -> cache MISS -> http://catalog2:5001
+2026-12-13 19:19:37,806 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:37] "GET /search/undergraduate%20school HTTP/1.1" 200 -
+2026-12-13 19:19:37,833 [FRONTEND] info 5 -> cache MISS -> http://catalog1:5001
+2026-12-13 19:19:37,833 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:37] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:19:37,848 [FRONTEND] info 5 -> cache HIT
+2026-12-13 19:19:37,848 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:37] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:19:37,861 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:37] "GET /admin/stats HTTP/1.1" 200 -
+2026-12-13 19:19:37,909 [FRONTEND] invalidate item 5 (was cached: True)
+2026-12-13 19:19:37,909 [FRONTEND] 172.19.0.3 - - [13/Dec/2026 19:19:37] "POST /invalidate/5 HTTP/1.1" 200 -
+2026-12-13 19:19:37,958 [FRONTEND] invalidate item 5 (was cached: False)
+2026-12-13 19:19:37,959 [FRONTEND] 172.19.0.3 - - [13/Dec/2026 19:19:37] "POST /invalidate/5 HTTP/1.1" 200 -
+2026-12-13 19:19:37,980 [FRONTEND] purchase 5 -> http://order2:5002 (HTTP 200)
+2026-12-13 19:19:37,980 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:37] "POST /purchase/5 HTTP/1.1" 200 -
+2026-12-13 19:19:38,010 [FRONTEND] info 5 -> cache MISS -> http://catalog2:5001
+2026-12-13 19:19:38,011 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:38] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:19:38,024 [FRONTEND] info 5 -> cache HIT
+2026-12-13 19:19:38,024 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:38] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:19:38,069 [FRONTEND] invalidate item 5 (was cached: True)
+2026-12-13 19:19:38,070 [FRONTEND] 172.19.0.3 - - [13/Dec/2026 19:19:38] "POST /invalidate/5 HTTP/1.1" 200 -
+2026-12-13 19:19:38,121 [FRONTEND] invalidate item 5 (was cached: False)
+2026-12-13 19:19:38,121 [FRONTEND] 172.19.0.3 - - [13/Dec/2026 19:19:38] "POST /invalidate/5 HTTP/1.1" 200 -
+2026-12-13 19:19:38,140 [FRONTEND] purchase 5 -> http://order1:5002 (HTTP 200)
+2026-12-13 19:19:38,140 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:38] "POST /purchase/5 HTTP/1.1" 200 -
+2026-12-13 19:19:38,176 [FRONTEND] info 5 -> cache MISS -> http://catalog1:5001
+2026-12-13 19:19:38,177 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:38] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:19:38,205 [FRONTEND] invalidate item 7 (was cached: False)
+2026-12-13 19:19:38,205 [FRONTEND] 172.19.0.3 - - [13/Dec/2026 19:19:38] "POST /invalidate/7 HTTP/1.1" 200 -
+2026-12-13 19:19:38,258 [FRONTEND] invalidate item 7 (was cached: False)
+2026-12-13 19:19:38,259 [FRONTEND] 172.19.0.3 - - [13/Dec/2026 19:19:38] "POST /invalidate/7 HTTP/1.1" 200 -
+2026-12-13 19:19:38,351 [FRONTEND] info 7 -> cache MISS -> http://catalog2:5001
+2026-12-13 19:19:38,351 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:38] "GET /info/7 HTTP/1.1" 200 -
+2026-12-13 19:19:38,396 [FRONTEND] purchase 99 -> http://order2:5002 (HTTP 404)
+2026-12-13 19:19:38,396 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:38] "[33mPOST /purchase/99 HTTP/1.1[0m" 404 -
+2026-12-13 19:19:38,439 [FRONTEND] info 99 -> cache MISS -> http://catalog1:5001
+2026-12-13 19:19:38,439 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:38] "[33mGET /info/99 HTTP/1.1[0m" 404 -
+
+
+----- CATALOG1 LOG -----
+2026-12-13 19:18:27,161 [CATALOG1] Database ready (/data/catalog.db, PRIMARY)
+ * Serving Flask app 'app'
+ * Debug mode: off
+2026-12-13 19:18:27,164 [CATALOG1] [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:5001
+ * Running on http://172.19.0.3:5001
+2026-12-13 19:18:27,165 [CATALOG1] [33mPress CTRL+C to quit[0m
+2026-12-13 19:18:48,613 [CATALOG1] info id=1 -> 'How to get a good grade in DOS in 40 minutes a day' qty=10 price=50.00
+2026-12-13 19:18:48,614 [CATALOG1] 172.19.0.6 - - [13/Dec/2026 19:18:48] "GET /info/1 HTTP/1.1" 200 -
+2026-12-13 19:18:48,813 [CATALOG1] info id=1 -> 'How to get a good grade in DOS in 40 minutes a day' qty=10 price=50.00
+2026-12-13 19:18:48,813 [CATALOG1] 172.19.0.4 - - [13/Dec/2026 19:18:48] "GET /info/1 HTTP/1.1" 200 -
+2026-12-13 19:18:48,902 [CATALOG1] update id=1 body={'quantity_delta': -1} -> qty=9 price=50.00 (invalidate 8.0 ms, replicate 38.7 ms, total 78.3 ms)
+2026-12-13 19:18:48,904 [CATALOG1] 172.19.0.2 - - [13/Dec/2026 19:18:48] "PUT /update/1 HTTP/1.1" 200 -
+2026-12-13 19:19:37,618 [CATALOG1] info id=3 -> 'Xen and the Art of Surviving Undergraduate School' qty=8 price=40.00
+2026-12-13 19:19:37,618 [CATALOG1] 172.19.0.6 - - [13/Dec/2026 19:19:37] "GET /info/3 HTTP/1.1" 200 -
+2026-12-13 19:19:37,683 [CATALOG1] info id=3 -> 'Xen and the Art of Surviving Undergraduate School' qty=8 price=40.00
+2026-12-13 19:19:37,683 [CATALOG1] 172.19.0.6 - - [13/Dec/2026 19:19:37] "GET /info/3 HTTP/1.1" 200 -
+2026-12-13 19:19:37,779 [CATALOG1] search topic='spring break' -> 1 result(s)
+2026-12-13 19:19:37,780 [CATALOG1] 172.19.0.6 - - [13/Dec/2026 19:19:37] "GET /search/spring%20break HTTP/1.1" 200 -
+2026-12-13 19:19:37,832 [CATALOG1] info id=5 -> 'How to finish Project 3 on time' qty=10 price=45.00
+2026-12-13 19:19:37,832 [CATALOG1] 172.19.0.6 - - [13/Dec/2026 19:19:37] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:19:37,891 [CATALOG1] info id=5 -> 'How to finish Project 3 on time' qty=10 price=45.00
+2026-12-13 19:19:37,892 [CATALOG1] 172.19.0.5 - - [13/Dec/2026 19:19:37] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:19:37,960 [CATALOG1] update id=5 body={'quantity_delta': -1} -> qty=9 price=45.00 (invalidate 6.9 ms, replicate 28.0 ms, total 61.9 ms)
+2026-12-13 19:19:37,961 [CATALOG1] 172.19.0.2 - - [13/Dec/2026 19:19:37] "PUT /update/5 HTTP/1.1" 200 -
+2026-12-13 19:19:38,052 [CATALOG1] info id=5 -> 'How to finish Project 3 on time' qty=9 price=45.00
+2026-12-13 19:19:38,052 [CATALOG1] 172.19.0.4 - - [13/Dec/2026 19:19:38] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:19:38,122 [CATALOG1] update id=5 body={'quantity_delta': -1} -> qty=8 price=45.00 (invalidate 6.8 ms, replicate 28.8 ms, total 63.8 ms)
+2026-12-13 19:19:38,123 [CATALOG1] 172.19.0.2 - - [13/Dec/2026 19:19:38] "PUT /update/5 HTTP/1.1" 200 -
+2026-12-13 19:19:38,175 [CATALOG1] info id=5 -> 'How to finish Project 3 on time' qty=8 price=45.00
+2026-12-13 19:19:38,176 [CATALOG1] 172.19.0.6 - - [13/Dec/2026 19:19:38] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:19:38,259 [CATALOG1] update id=7 body={'quantity_delta': 5, 'price': 28.0} -> qty=14 price=28.00 (invalidate 6.8 ms, replicate 30.1 ms, total 66.1 ms)
+2026-12-13 19:19:38,262 [CATALOG1] 172.19.0.2 - - [13/Dec/2026 19:19:38] "PUT /update/7 HTTP/1.1" 200 -
+2026-12-13 19:19:38,300 [CATALOG1] info id=7 -> 'Spring in the Pioneer Valley' qty=14 price=28.00
+2026-12-13 19:19:38,300 [CATALOG1] 172.19.0.1 - - [13/Dec/2026 19:19:38] "GET /info/7 HTTP/1.1" 200 -
+2026-12-13 19:19:38,394 [CATALOG1] info id=99 -> not found
+2026-12-13 19:19:38,394 [CATALOG1] 172.19.0.5 - - [13/Dec/2026 19:19:38] "[33mGET /info/99 HTTP/1.1[0m" 404 -
+2026-12-13 19:19:38,437 [CATALOG1] info id=99 -> not found
+2026-12-13 19:19:38,438 [CATALOG1] 172.19.0.6 - - [13/Dec/2026 19:19:38] "[33mGET /info/99 HTTP/1.1[0m" 404 -
+
+
+----- CATALOG2 LOG -----
+2026-12-13 19:18:26,927 [CATALOG2] Database ready (/data/catalog.db, BACKUP)
+ * Serving Flask app 'app'
+ * Debug mode: off
+2026-12-13 19:18:26,939 [CATALOG2] [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:5001
+ * Running on http://172.19.0.2:5001
+2026-12-13 19:18:26,939 [CATALOG2] [33mPress CTRL+C to quit[0m
+2026-12-13 19:18:48,818 [CATALOG2] update id=1 received on backup -> forwarding to primary
+2026-12-13 19:18:48,897 [CATALOG2] replicated id=1 from primary -> qty=9 price=50.00
+2026-12-13 19:18:48,898 [CATALOG2] 172.19.0.3 - - [13/Dec/2026 19:18:48] "POST /replicate/1 HTTP/1.1" 200 -
+2026-12-13 19:18:48,905 [CATALOG2] 172.19.0.4 - - [13/Dec/2026 19:18:48] "PUT /update/1 HTTP/1.1" 200 -
+2026-12-13 19:18:49,944 [CATALOG2] info id=1 -> 'How to get a good grade in DOS in 40 minutes a day' qty=9 price=50.00
+2026-12-13 19:18:49,945 [CATALOG2] 172.19.0.6 - - [13/Dec/2026 19:18:49] "GET /info/1 HTTP/1.1" 200 -
+2026-12-13 19:19:37,650 [CATALOG2] info id=3 -> 'Xen and the Art of Surviving Undergraduate School' qty=8 price=40.00
+2026-12-13 19:19:37,651 [CATALOG2] 172.19.0.6 - - [13/Dec/2026 19:19:37] "GET /info/3 HTTP/1.1" 200 -
+2026-12-13 19:19:37,721 [CATALOG2] info id=3 -> 'Xen and the Art of Surviving Undergraduate School' qty=8 price=40.00
+2026-12-13 19:19:37,722 [CATALOG2] 172.19.0.6 - - [13/Dec/2026 19:19:37] "GET /info/3 HTTP/1.1" 200 -
+2026-12-13 19:19:37,804 [CATALOG2] search topic='undergraduate school' -> 4 result(s)
+2026-12-13 19:19:37,805 [CATALOG2] 172.19.0.6 - - [13/Dec/2026 19:19:37] "GET /search/undergraduate%20school HTTP/1.1" 200 -
+2026-12-13 19:19:37,895 [CATALOG2] update id=5 received on backup -> forwarding to primary
+2026-12-13 19:19:37,955 [CATALOG2] replicated id=5 from primary -> qty=9 price=45.00
+2026-12-13 19:19:37,956 [CATALOG2] 172.19.0.3 - - [13/Dec/2026 19:19:37] "POST /replicate/5 HTTP/1.1" 200 -
+2026-12-13 19:19:37,962 [CATALOG2] 172.19.0.5 - - [13/Dec/2026 19:19:37] "PUT /update/5 HTTP/1.1" 200 -
+2026-12-13 19:19:38,009 [CATALOG2] info id=5 -> 'How to finish Project 3 on time' qty=9 price=45.00
+2026-12-13 19:19:38,010 [CATALOG2] 172.19.0.6 - - [13/Dec/2026 19:19:38] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:19:38,056 [CATALOG2] update id=5 received on backup -> forwarding to primary
+2026-12-13 19:19:38,117 [CATALOG2] replicated id=5 from primary -> qty=8 price=45.00
+2026-12-13 19:19:38,118 [CATALOG2] 172.19.0.3 - - [13/Dec/2026 19:19:38] "POST /replicate/5 HTTP/1.1" 200 -
+2026-12-13 19:19:38,124 [CATALOG2] 172.19.0.4 - - [13/Dec/2026 19:19:38] "PUT /update/5 HTTP/1.1" 200 -
+2026-12-13 19:19:38,191 [CATALOG2] update id=7 received on backup -> forwarding to primary
+2026-12-13 19:19:38,255 [CATALOG2] replicated id=7 from primary -> qty=14 price=28.00
+2026-12-13 19:19:38,255 [CATALOG2] 172.19.0.3 - - [13/Dec/2026 19:19:38] "POST /replicate/7 HTTP/1.1" 200 -
+2026-12-13 19:19:38,263 [CATALOG2] 172.19.0.1 - - [13/Dec/2026 19:19:38] "PUT /update/7 HTTP/1.1" 200 -
+2026-12-13 19:19:38,324 [CATALOG2] info id=7 -> 'Spring in the Pioneer Valley' qty=14 price=28.00
+2026-12-13 19:19:38,325 [CATALOG2] 172.19.0.1 - - [13/Dec/2026 19:19:38] "GET /info/7 HTTP/1.1" 200 -
+2026-12-13 19:19:38,350 [CATALOG2] info id=7 -> 'Spring in the Pioneer Valley' qty=14 price=28.00
+2026-12-13 19:19:38,350 [CATALOG2] 172.19.0.6 - - [13/Dec/2026 19:19:38] "GET /info/7 HTTP/1.1" 200 -
+
+
+----- ORDER1 LOG -----
+ * Serving Flask app 'app'
+ * Debug mode: off
+2026-12-13 19:18:27,541 [ORDER1] [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:5002
+ * Running on http://172.19.0.4:5002
+2026-12-13 19:18:27,541 [ORDER1] [33mPress CTRL+C to quit[0m
+2026-12-13 19:18:48,925 [ORDER1] bought book 'How to get a good grade in DOS in 40 minutes a day' (order 7d8528ef)
+2026-12-13 19:18:48,927 [ORDER1] 172.19.0.6 - - [13/Dec/2026 19:18:48] "POST /purchase/1 HTTP/1.1" 200 -
+2026-12-13 19:19:37,977 [ORDER1] replicated order e6f3c7a0 ('How to finish Project 3 on time') from peer
+2026-12-13 19:19:37,978 [ORDER1] 172.19.0.5 - - [13/Dec/2026 19:19:37] "POST /replicate_order HTTP/1.1" 200 -
+2026-12-13 19:19:38,139 [ORDER1] bought book 'How to finish Project 3 on time' (order 3dba0717)
+2026-12-13 19:19:38,139 [ORDER1] 172.19.0.6 - - [13/Dec/2026 19:19:38] "POST /purchase/5 HTTP/1.1" 200 -
+
+
+----- ORDER2 LOG -----
+ * Serving Flask app 'app'
+ * Debug mode: off
+2026-12-13 19:18:28,055 [ORDER2] [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:5002
+ * Running on http://172.19.0.5:5002
+2026-12-13 19:18:28,055 [ORDER2] [33mPress CTRL+C to quit[0m
+2026-12-13 19:18:48,922 [ORDER2] replicated order 7d8528ef ('How to get a good grade in DOS in 40 minutes a day') from peer
+2026-12-13 19:18:48,923 [ORDER2] 172.19.0.4 - - [13/Dec/2026 19:18:48] "POST /replicate_order HTTP/1.1" 200 -
+2026-12-13 19:19:37,979 [ORDER2] bought book 'How to finish Project 3 on time' (order e6f3c7a0)
+2026-12-13 19:19:37,979 [ORDER2] 172.19.0.6 - - [13/Dec/2026 19:19:37] "POST /purchase/5 HTTP/1.1" 200 -
+2026-12-13 19:19:38,137 [ORDER2] replicated order 3dba0717 ('How to finish Project 3 on time') from peer
+2026-12-13 19:19:38,138 [ORDER2] 172.19.0.4 - - [13/Dec/2026 19:19:38] "POST /replicate_order HTTP/1.1" 200 -
+2026-12-13 19:19:38,395 [ORDER2] 172.19.0.6 - - [13/Dec/2026 19:19:38] "[33mPOST /purchase/99 HTTP/1.1[0m" 404 -
