@@ -1,0 +1,155 @@
+{
+  "exp1": {
+    "off": {
+      "info": {
+        "n": 300,
+        "avg": 19.39528633491136,
+        "median": 17.534750048071146,
+        "p95": 32.48990001156926,
+        "min": 13.079200056381524,
+        "max": 58.29479999374598
+      },
+      "search": {
+        "n": 100,
+        "avg": 20.166541992221028,
+        "median": 17.373999988194555,
+        "p95": 32.57120004855096,
+        "min": 13.172399951145053,
+        "max": 59.83439995907247
+      },
+      "buy": {
+        "n": 50,
+        "avg": 105.3462940058671,
+        "median": 100.38139997050166,
+        "p95": 129.64509997982532,
+        "min": 84.93550005368888,
+        "max": 223.88219996355474
+      },
+      "cache_stats": {
+        "capacity": 100,
+        "enabled": false,
+        "evictions": 0,
+        "hit_ratio": 0.238,
+        "hits": 5,
+        "invalidations": 118,
+        "misses": 16,
+        "size": 0
+      }
+    },
+    "on": {
+      "info": {
+        "n": 300,
+        "avg": 12.27055066692022,
+        "median": 10.915799997746944,
+        "p95": 23.97259999997914,
+        "min": 3.523700055666268,
+        "max": 74.39109997358173
+      },
+      "search": {
+        "n": 100,
+        "avg": 12.394615993835032,
+        "median": 10.238949966151267,
+        "p95": 24.488599970936775,
+        "min": 4.451400018297136,
+        "max": 31.71830007340759
+      },
+      "buy": {
+        "n": 50,
+        "avg": 111.8230860074982,
+        "median": 102.00554999755695,
+        "p95": 143.8344999914989,
+        "min": 89.39199999440461,
+        "max": 304.6838000882417
+      },
+      "cache_stats": {
+        "capacity": 100,
+        "enabled": true,
+        "evictions": 0,
+        "hit_ratio": 0.938,
+        "hits": 395,
+        "invalidations": 218,
+        "misses": 26,
+        "size": 8
+      }
+    }
+  },
+  "exp2": {
+    "hit": {
+      "n": 30,
+      "avg": 8.721833334614834,
+      "median": 6.002100009936839,
+      "p95": 20.064800046384335,
+      "min": 4.154499969445169,
+      "max": 23.086800007149577
+    },
+    "miss": {
+      "n": 30,
+      "avg": 20.376866648439318,
+      "median": 19.036699959542602,
+      "p95": 27.791199972853065,
+      "min": 14.625799958594143,
+      "max": 30.63229995314032
+    },
+    "invalidate": {
+      "n": 30,
+      "avg": 6.08,
+      "median": 5.905,
+      "p95": 6.35,
+      "min": 5.46,
+      "max": 10.17
+    },
+    "replicate": {
+      "n": 30,
+      "avg": 26.492666666666665,
+      "median": 26.659999999999997,
+      "p95": 30.31,
+      "min": 20.67,
+      "max": 35.2
+    },
+    "update_total": {
+      "n": 30,
+      "avg": 61.361333333333334,
+      "median": 59.855000000000004,
+      "p95": 68.79,
+      "min": 52.62,
+      "max": 102.09
+    }
+  },
+  "consistency": [
+    {
+      "test": "T1 first read is a MISS, second read is a HIT",
+      "pass": true,
+      "detail": "MISS then HIT"
+    },
+    {
+      "test": "T2 after a purchase the cached entry was invalidated (MISS, fresh stock)",
+      "pass": true,
+      "detail": "qty 9 -> 8, MISS"
+    },
+    {
+      "test": "T3 both catalog replicas hold identical data after the purchase",
+      "pass": true,
+      "detail": "replica1=8, replica2=8"
+    },
+    {
+      "test": "T4 price update sent to the backup is forwarded, replicated, and never served stale",
+      "pass": true,
+      "detail": "price 50.0 -> 57.5"
+    },
+    {
+      "test": "T5 restock (new stock arrives) is visible immediately through the cache",
+      "pass": true,
+      "detail": "qty 5 -> 8"
+    },
+    {
+      "test": "T6 20 concurrent purchases of a book with 5 copies: exactly 5 succeed, stock 0, replicas agree",
+      "pass": true,
+      "detail": "5 ok, 15 out-of-stock, stock 0/0"
+    },
+    {
+      "test": "T7 both order replicas logged the same set of orders",
+      "pass": true,
+      "detail": "111 orders in each file"
+    }
+  ]
+}
