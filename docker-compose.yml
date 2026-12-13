@@ -1,32 +1,59 @@
+# Bazar.com Lab 2: 1 frontend (cache + load balancer), 2 catalog replicas, 2 order replicas.
+# Host ports: frontend 5000 | catalog1 5001, catalog2 5011 | order1 5002, order2 5012
 services:
-  catalog:
+  catalog1:                      # PRIMARY catalog replica (executes all writes)
     build: ./catalog
-    container_name: bazar-catalog
-    ports:
-      - "5001:5001"
-    volumes:
-      - ./data/catalog:/data
-
-  order:
-    build: ./order
-    container_name: bazar-order
+    container_name: bazar-catalog1
     environment:
-      - CATALOG_URL=http://catalog:5001
-    ports:
-      - "5002:5002"
-    volumes:
-      - ./data/order:/data
-    depends_on:
-      - catalog
+      - REPLICA_NAME=catalog1
+      - SELF_URL=http://catalog1:5001
+      - PRIMARY_URL=http://catalog1:5001
+      - PEER_URLS=http://catalog2:5001
+      - FRONTEND_URL=http://frontend:5000
+    ports: ["5001:5001"]
+    volumes: ["./data/catalog1:/data"]
+
+  catalog2:                      # BACKUP catalog replica (forwards writes to the primary)
+    build: ./catalog
+    container_name: bazar-catalog2
+    environment:
+      - REPLICA_NAME=catalog2
+      - SELF_URL=http://catalog2:5001
+      - PRIMARY_URL=http://catalog1:5001
+      - PEER_URLS=http://catalog1:5001
+      - FRONTEND_URL=http://frontend:5000
+    ports: ["5011:5001"]
+    volumes: ["./data/catalog2:/data"]
+
+  order1:
+    build: ./order
+    container_name: bazar-order1
+    environment:
+      - REPLICA_NAME=order1
+      - CATALOG_URLS=http://catalog1:5001,http://catalog2:5001
+      - PEER_URLS=http://order2:5002
+    ports: ["5002:5002"]
+    volumes: ["./data/order1:/data"]
+    depends_on: [catalog1, catalog2]
+
+  order2:
+    build: ./order
+    container_name: bazar-order2
+    environment:
+      - REPLICA_NAME=order2
+      - CATALOG_URLS=http://catalog1:5001,http://catalog2:5001
+      - PEER_URLS=http://order1:5002
+    ports: ["5012:5002"]
+    volumes: ["./data/order2:/data"]
+    depends_on: [catalog1, catalog2]
 
   frontend:
     build: ./frontend
     container_name: bazar-frontend
     environment:
-      - CATALOG_URL=http://catalog:5001
-      - ORDER_URL=http://order:5002
-    ports:
-      - "5000:5000"
-    depends_on:
-      - catalog
-      - order
+      - CATALOG_URLS=http://catalog1:5001,http://catalog2:5001
+      - ORDER_URLS=http://order1:5002,http://order2:5002
+      - CACHE_SIZE=100
+      - CACHE_ENABLED=true
+    ports: ["5000:5000"]
+    depends_on: [catalog1, catalog2, order1, order2]
