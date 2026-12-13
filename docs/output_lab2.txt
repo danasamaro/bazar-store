@@ -6,15 +6,15 @@ POST :5000/admin/cache/off -> HTTP 200
   "capacity": 100,
   "enabled": false,
   "evictions": 0,
-  "hit_ratio": 0.333,
-  "hits": 1,
-  "invalidations": 2,
-  "misses": 2,
-  "size": 1
+  "hit_ratio": 0.25,
+  "hits": 3,
+  "invalidations": 8,
+  "misses": 9,
+  "size": 4
 }
 
 --- info 3, request 1 (note the alternating replica) ---
-GET :5000/info/3 -> HTTP 200   [X-Cache: BYPASS, served by: http://catalog1:5001]
+GET :5000/info/3 -> HTTP 200   [X-Cache: BYPASS, served by: http://catalog2:5001]
 {
   "price": 40.0,
   "quantity": 8,
@@ -22,14 +22,6 @@ GET :5000/info/3 -> HTTP 200   [X-Cache: BYPASS, served by: http://catalog1:5001
 }
 
 --- info 3, request 2 (note the alternating replica) ---
-GET :5000/info/3 -> HTTP 200   [X-Cache: BYPASS, served by: http://catalog2:5001]
-{
-  "price": 40.0,
-  "quantity": 8,
-  "title": "Xen and the Art of Surviving Undergraduate School"
-}
-
---- info 3, request 3 (note the alternating replica) ---
 GET :5000/info/3 -> HTTP 200   [X-Cache: BYPASS, served by: http://catalog1:5001]
 {
   "price": 40.0,
@@ -37,8 +29,16 @@ GET :5000/info/3 -> HTTP 200   [X-Cache: BYPASS, served by: http://catalog1:5001
   "title": "Xen and the Art of Surviving Undergraduate School"
 }
 
---- info 3, request 4 (note the alternating replica) ---
+--- info 3, request 3 (note the alternating replica) ---
 GET :5000/info/3 -> HTTP 200   [X-Cache: BYPASS, served by: http://catalog2:5001]
+{
+  "price": 40.0,
+  "quantity": 8,
+  "title": "Xen and the Art of Surviving Undergraduate School"
+}
+
+--- info 3, request 4 (note the alternating replica) ---
+GET :5000/info/3 -> HTTP 200   [X-Cache: BYPASS, served by: http://catalog1:5001]
 {
   "price": 40.0,
   "quantity": 8,
@@ -51,11 +51,11 @@ POST :5000/admin/cache/on -> HTTP 200
   "capacity": 100,
   "enabled": true,
   "evictions": 0,
-  "hit_ratio": 0.333,
-  "hits": 1,
-  "invalidations": 2,
-  "misses": 2,
-  "size": 1
+  "hit_ratio": 0.25,
+  "hits": 3,
+  "invalidations": 8,
+  "misses": 9,
+  "size": 4
 }
 
 --- clear cache ---
@@ -64,17 +64,17 @@ POST :5000/admin/cache/clear -> HTTP 200
   "capacity": 100,
   "enabled": true,
   "evictions": 0,
-  "hit_ratio": 0.333,
-  "hits": 1,
-  "invalidations": 2,
-  "misses": 2,
+  "hit_ratio": 0.25,
+  "hits": 3,
+  "invalidations": 8,
+  "misses": 9,
   "size": 0
 }
 
 ===== PART 2: CACHING (new books 5-7 included) =====
 
 --- search topic 'spring break' (miss) ---
-GET :5000/search/spring%20break -> HTTP 200   [X-Cache: MISS, served by: http://catalog1:5001]
+GET :5000/search/spring%20break -> HTTP 200   [X-Cache: MISS, served by: http://catalog2:5001]
 [
   {
     "id": 7,
@@ -83,7 +83,7 @@ GET :5000/search/spring%20break -> HTTP 200   [X-Cache: MISS, served by: http://
 ]
 
 --- search topic 'undergraduate school' (miss) ---
-GET :5000/search/undergraduate%20school -> HTTP 200   [X-Cache: MISS, served by: http://catalog2:5001]
+GET :5000/search/undergraduate%20school -> HTTP 200   [X-Cache: MISS, served by: http://catalog1:5001]
 [
   {
     "id": 3,
@@ -104,10 +104,10 @@ GET :5000/search/undergraduate%20school -> HTTP 200   [X-Cache: MISS, served by:
 ]
 
 --- info 5 - first time: MISS ---
-GET :5000/info/5 -> HTTP 200   [X-Cache: MISS, served by: http://catalog1:5001]
+GET :5000/info/5 -> HTTP 200   [X-Cache: MISS, served by: http://catalog2:5001]
 {
   "price": 45.0,
-  "quantity": 10,
+  "quantity": 8,
   "title": "How to finish Project 3 on time"
 }
 
@@ -115,7 +115,7 @@ GET :5000/info/5 -> HTTP 200   [X-Cache: MISS, served by: http://catalog1:5001]
 GET :5000/info/5 -> HTTP 200   [X-Cache: HIT, served by: cache]
 {
   "price": 45.0,
-  "quantity": 10,
+  "quantity": 8,
   "title": "How to finish Project 3 on time"
 }
 
@@ -125,28 +125,28 @@ GET :5000/admin/stats -> HTTP 200
   "capacity": 100,
   "enabled": true,
   "evictions": 0,
-  "hit_ratio": 0.286,
-  "hits": 2,
-  "invalidations": 2,
-  "misses": 5,
+  "hit_ratio": 0.25,
+  "hits": 4,
+  "invalidations": 8,
+  "misses": 12,
   "size": 3
 }
 
 ===== PART 3: CONSISTENCY (invalidate on write) =====
 
 --- purchase 5 (order replica 1 or 2) ---
-POST :5000/purchase/5 -> HTTP 200   [X-Cache: BYPASS, served by: http://order2:5002]
+POST :5000/purchase/5 -> HTTP 200   [X-Cache: BYPASS, served by: http://order1:5002]
 {
   "message": "bought book How to finish Project 3 on time",
-  "order_id": "e6f3c7a028384bc68c5f1adb4ce57b83",
+  "order_id": "c3e27f862dfd412ab5cd5605e76942cb",
   "success": true
 }
 
 --- info 5 after purchase: MISS (entry was invalidated) and stock decreased ---
-GET :5000/info/5 -> HTTP 200   [X-Cache: MISS, served by: http://catalog2:5001]
+GET :5000/info/5 -> HTTP 200   [X-Cache: MISS, served by: http://catalog1:5001]
 {
   "price": 45.0,
-  "quantity": 9,
+  "quantity": 7,
   "title": "How to finish Project 3 on time"
 }
 
@@ -154,23 +154,23 @@ GET :5000/info/5 -> HTTP 200   [X-Cache: MISS, served by: http://catalog2:5001]
 GET :5000/info/5 -> HTTP 200   [X-Cache: HIT, served by: cache]
 {
   "price": 45.0,
-  "quantity": 9,
+  "quantity": 7,
   "title": "How to finish Project 3 on time"
 }
 
 --- purchase 5 again (other order replica) ---
-POST :5000/purchase/5 -> HTTP 200   [X-Cache: BYPASS, served by: http://order1:5002]
+POST :5000/purchase/5 -> HTTP 200   [X-Cache: BYPASS, served by: http://order2:5002]
 {
   "message": "bought book How to finish Project 3 on time",
-  "order_id": "3dba0717191846f3a223eec4a36c5341",
+  "order_id": "478e097fa4f348cd9fce5c2c1f949580",
   "success": true
 }
 
 --- info 5: MISS again, stock decreased again ---
-GET :5000/info/5 -> HTTP 200   [X-Cache: MISS, served by: http://catalog1:5001]
+GET :5000/info/5 -> HTTP 200   [X-Cache: MISS, served by: http://catalog2:5001]
 {
   "price": 45.0,
-  "quantity": 8,
+  "quantity": 6,
   "title": "How to finish Project 3 on time"
 }
 
@@ -180,11 +180,11 @@ GET :5000/info/5 -> HTTP 200   [X-Cache: MISS, served by: http://catalog1:5001]
 PUT :5011/update/7 -> HTTP 200
 {
   "price": 28.0,
-  "quantity": 14,
+  "quantity": 19,
   "timing_ms": {
-    "invalidate": 6.82,
-    "replicate": 30.06,
-    "total": 66.13
+    "invalidate": 5.55,
+    "replicate": 28.78,
+    "total": 64.05
   },
   "title": "Spring in the Pioneer Valley"
 }
@@ -193,7 +193,7 @@ PUT :5011/update/7 -> HTTP 200
 GET :5001/info/7 -> HTTP 200
 {
   "price": 28.0,
-  "quantity": 14,
+  "quantity": 19,
   "title": "Spring in the Pioneer Valley"
 }
 
@@ -201,28 +201,28 @@ GET :5001/info/7 -> HTTP 200
 GET :5011/info/7 -> HTTP 200
 {
   "price": 28.0,
-  "quantity": 14,
+  "quantity": 19,
   "title": "Spring in the Pioneer Valley"
 }
 
 --- through the front end: fresh value ---
-GET :5000/info/7 -> HTTP 200   [X-Cache: MISS, served by: http://catalog2:5001]
+GET :5000/info/7 -> HTTP 200   [X-Cache: MISS, served by: http://catalog1:5001]
 {
   "price": 28.0,
-  "quantity": 14,
+  "quantity": 19,
   "title": "Spring in the Pioneer Valley"
 }
 
 ===== PART 5: OUT OF STOCK / NOT FOUND =====
 
 --- purchase unknown book 99 ---
-POST :5000/purchase/99 -> HTTP 404   [X-Cache: BYPASS, served by: http://order2:5002]
+POST :5000/purchase/99 -> HTTP 404   [X-Cache: BYPASS, served by: http://order1:5002]
 {
   "error": "item not found"
 }
 
 --- info unknown book 99 ---
-GET :5000/info/99 -> HTTP 404   [X-Cache: MISS, served by: http://catalog1:5001]
+GET :5000/info/99 -> HTTP 404   [X-Cache: MISS, served by: http://catalog2:5001]
 {
   "error": "item not found"
 }
@@ -300,6 +300,57 @@ GET :5000/info/99 -> HTTP 404   [X-Cache: MISS, served by: http://catalog1:5001]
 2026-12-13 19:19:38,396 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:38] "[33mPOST /purchase/99 HTTP/1.1[0m" 404 -
 2026-12-13 19:19:38,439 [FRONTEND] info 99 -> cache MISS -> http://catalog1:5001
 2026-12-13 19:19:38,439 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:19:38] "[33mGET /info/99 HTTP/1.1[0m" 404 -
+2026-12-13 19:20:10,863 [FRONTEND] admin: cache off
+2026-12-13 19:20:10,864 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:10] "POST /admin/cache/off HTTP/1.1" 200 -
+2026-12-13 19:20:10,901 [FRONTEND] info 3 -> cache BYPASS -> http://catalog2:5001
+2026-12-13 19:20:10,901 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:10] "GET /info/3 HTTP/1.1" 200 -
+2026-12-13 19:20:10,919 [FRONTEND] info 3 -> cache BYPASS -> http://catalog1:5001
+2026-12-13 19:20:10,919 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:10] "GET /info/3 HTTP/1.1" 200 -
+2026-12-13 19:20:10,967 [FRONTEND] info 3 -> cache BYPASS -> http://catalog2:5001
+2026-12-13 19:20:10,968 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:10] "GET /info/3 HTTP/1.1" 200 -
+2026-12-13 19:20:10,987 [FRONTEND] info 3 -> cache BYPASS -> http://catalog1:5001
+2026-12-13 19:20:10,987 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:10] "GET /info/3 HTTP/1.1" 200 -
+2026-12-13 19:20:11,009 [FRONTEND] admin: cache on
+2026-12-13 19:20:11,009 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:11] "POST /admin/cache/on HTTP/1.1" 200 -
+2026-12-13 19:20:11,020 [FRONTEND] admin: cache clear
+2026-12-13 19:20:11,021 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:11] "POST /admin/cache/clear HTTP/1.1" 200 -
+2026-12-13 19:20:11,046 [FRONTEND] search 'spring break' -> cache MISS -> http://catalog2:5001
+2026-12-13 19:20:11,046 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:11] "GET /search/spring%20break HTTP/1.1" 200 -
+2026-12-13 19:20:11,065 [FRONTEND] search 'undergraduate school' -> cache MISS -> http://catalog1:5001
+2026-12-13 19:20:11,065 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:11] "GET /search/undergraduate%20school HTTP/1.1" 200 -
+2026-12-13 19:20:11,082 [FRONTEND] info 5 -> cache MISS -> http://catalog2:5001
+2026-12-13 19:20:11,082 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:11] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,089 [FRONTEND] info 5 -> cache HIT
+2026-12-13 19:20:11,089 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:11] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,094 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:11] "GET /admin/stats HTTP/1.1" 200 -
+2026-12-13 19:20:11,137 [FRONTEND] invalidate item 5 (was cached: True)
+2026-12-13 19:20:11,138 [FRONTEND] 172.19.0.3 - - [13/Dec/2026 19:20:11] "POST /invalidate/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,181 [FRONTEND] invalidate item 5 (was cached: False)
+2026-12-13 19:20:11,181 [FRONTEND] 172.19.0.3 - - [13/Dec/2026 19:20:11] "POST /invalidate/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,204 [FRONTEND] purchase 5 -> http://order1:5002 (HTTP 200)
+2026-12-13 19:20:11,204 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:11] "POST /purchase/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,223 [FRONTEND] info 5 -> cache MISS -> http://catalog1:5001
+2026-12-13 19:20:11,224 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:11] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,229 [FRONTEND] info 5 -> cache HIT
+2026-12-13 19:20:11,229 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:11] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,265 [FRONTEND] invalidate item 5 (was cached: True)
+2026-12-13 19:20:11,266 [FRONTEND] 172.19.0.3 - - [13/Dec/2026 19:20:11] "POST /invalidate/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,313 [FRONTEND] invalidate item 5 (was cached: False)
+2026-12-13 19:20:11,314 [FRONTEND] 172.19.0.3 - - [13/Dec/2026 19:20:11] "POST /invalidate/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,332 [FRONTEND] purchase 5 -> http://order2:5002 (HTTP 200)
+2026-12-13 19:20:11,332 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:11] "POST /purchase/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,350 [FRONTEND] info 5 -> cache MISS -> http://catalog2:5001
+2026-12-13 19:20:11,350 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:11] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,371 [FRONTEND] invalidate item 7 (was cached: False)
+2026-12-13 19:20:11,371 [FRONTEND] 172.19.0.3 - - [13/Dec/2026 19:20:11] "POST /invalidate/7 HTTP/1.1" 200 -
+2026-12-13 19:20:11,422 [FRONTEND] invalidate item 7 (was cached: False)
+2026-12-13 19:20:11,422 [FRONTEND] 172.19.0.3 - - [13/Dec/2026 19:20:11] "POST /invalidate/7 HTTP/1.1" 200 -
+2026-12-13 19:20:11,469 [FRONTEND] info 7 -> cache MISS -> http://catalog1:5001
+2026-12-13 19:20:11,469 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:11] "GET /info/7 HTTP/1.1" 200 -
+2026-12-13 19:20:11,490 [FRONTEND] purchase 99 -> http://order1:5002 (HTTP 404)
+2026-12-13 19:20:11,490 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:11] "[33mPOST /purchase/99 HTTP/1.1[0m" 404 -
+2026-12-13 19:20:11,515 [FRONTEND] info 99 -> cache MISS -> http://catalog2:5001
+2026-12-13 19:20:11,515 [FRONTEND] 172.19.0.1 - - [13/Dec/2026 19:20:11] "[33mGET /info/99 HTTP/1.1[0m" 404 -
 
 
 ----- CATALOG1 LOG -----
@@ -343,6 +394,28 @@ GET :5000/info/99 -> HTTP 404   [X-Cache: MISS, served by: http://catalog1:5001]
 2026-12-13 19:19:38,394 [CATALOG1] 172.19.0.5 - - [13/Dec/2026 19:19:38] "[33mGET /info/99 HTTP/1.1[0m" 404 -
 2026-12-13 19:19:38,437 [CATALOG1] info id=99 -> not found
 2026-12-13 19:19:38,438 [CATALOG1] 172.19.0.6 - - [13/Dec/2026 19:19:38] "[33mGET /info/99 HTTP/1.1[0m" 404 -
+2026-12-13 19:20:10,918 [CATALOG1] info id=3 -> 'Xen and the Art of Surviving Undergraduate School' qty=8 price=40.00
+2026-12-13 19:20:10,918 [CATALOG1] 172.19.0.6 - - [13/Dec/2026 19:20:10] "GET /info/3 HTTP/1.1" 200 -
+2026-12-13 19:20:10,985 [CATALOG1] info id=3 -> 'Xen and the Art of Surviving Undergraduate School' qty=8 price=40.00
+2026-12-13 19:20:10,986 [CATALOG1] 172.19.0.6 - - [13/Dec/2026 19:20:10] "GET /info/3 HTTP/1.1" 200 -
+2026-12-13 19:20:11,064 [CATALOG1] search topic='undergraduate school' -> 4 result(s)
+2026-12-13 19:20:11,064 [CATALOG1] 172.19.0.6 - - [13/Dec/2026 19:20:11] "GET /search/undergraduate%20school HTTP/1.1" 200 -
+2026-12-13 19:20:11,122 [CATALOG1] info id=5 -> 'How to finish Project 3 on time' qty=8 price=45.00
+2026-12-13 19:20:11,122 [CATALOG1] 172.19.0.4 - - [13/Dec/2026 19:20:11] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,182 [CATALOG1] update id=5 body={'quantity_delta': -1} -> qty=7 price=45.00 (invalidate 6.1 ms, replicate 24.6 ms, total 54.8 ms)
+2026-12-13 19:20:11,184 [CATALOG1] 172.19.0.2 - - [13/Dec/2026 19:20:11] "PUT /update/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,222 [CATALOG1] info id=5 -> 'How to finish Project 3 on time' qty=7 price=45.00
+2026-12-13 19:20:11,223 [CATALOG1] 172.19.0.6 - - [13/Dec/2026 19:20:11] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,314 [CATALOG1] update id=5 body={'quantity_delta': -1} -> qty=6 price=45.00 (invalidate 6.0 ms, replicate 26.8 ms, total 58.7 ms)
+2026-12-13 19:20:11,316 [CATALOG1] 172.19.0.5 - - [13/Dec/2026 19:20:11] "PUT /update/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,423 [CATALOG1] update id=7 body={'quantity_delta': 5, 'price': 28.0} -> qty=19 price=28.00 (invalidate 5.5 ms, replicate 28.8 ms, total 64.1 ms)
+2026-12-13 19:20:11,425 [CATALOG1] 172.19.0.2 - - [13/Dec/2026 19:20:11] "PUT /update/7 HTTP/1.1" 200 -
+2026-12-13 19:20:11,439 [CATALOG1] info id=7 -> 'Spring in the Pioneer Valley' qty=19 price=28.00
+2026-12-13 19:20:11,439 [CATALOG1] 172.19.0.1 - - [13/Dec/2026 19:20:11] "GET /info/7 HTTP/1.1" 200 -
+2026-12-13 19:20:11,468 [CATALOG1] info id=7 -> 'Spring in the Pioneer Valley' qty=19 price=28.00
+2026-12-13 19:20:11,468 [CATALOG1] 172.19.0.6 - - [13/Dec/2026 19:20:11] "GET /info/7 HTTP/1.1" 200 -
+2026-12-13 19:20:11,487 [CATALOG1] info id=99 -> not found
+2026-12-13 19:20:11,488 [CATALOG1] 172.19.0.4 - - [13/Dec/2026 19:20:11] "[33mGET /info/99 HTTP/1.1[0m" 404 -
 
 
 ----- CATALOG2 LOG -----
@@ -384,6 +457,32 @@ GET :5000/info/99 -> HTTP 404   [X-Cache: MISS, served by: http://catalog1:5001]
 2026-12-13 19:19:38,325 [CATALOG2] 172.19.0.1 - - [13/Dec/2026 19:19:38] "GET /info/7 HTTP/1.1" 200 -
 2026-12-13 19:19:38,350 [CATALOG2] info id=7 -> 'Spring in the Pioneer Valley' qty=14 price=28.00
 2026-12-13 19:19:38,350 [CATALOG2] 172.19.0.6 - - [13/Dec/2026 19:19:38] "GET /info/7 HTTP/1.1" 200 -
+2026-12-13 19:20:10,899 [CATALOG2] info id=3 -> 'Xen and the Art of Surviving Undergraduate School' qty=8 price=40.00
+2026-12-13 19:20:10,900 [CATALOG2] 172.19.0.6 - - [13/Dec/2026 19:20:10] "GET /info/3 HTTP/1.1" 200 -
+2026-12-13 19:20:10,966 [CATALOG2] info id=3 -> 'Xen and the Art of Surviving Undergraduate School' qty=8 price=40.00
+2026-12-13 19:20:10,966 [CATALOG2] 172.19.0.6 - - [13/Dec/2026 19:20:10] "GET /info/3 HTTP/1.1" 200 -
+2026-12-13 19:20:11,044 [CATALOG2] search topic='spring break' -> 1 result(s)
+2026-12-13 19:20:11,045 [CATALOG2] 172.19.0.6 - - [13/Dec/2026 19:20:11] "GET /search/spring%20break HTTP/1.1" 200 -
+2026-12-13 19:20:11,081 [CATALOG2] info id=5 -> 'How to finish Project 3 on time' qty=8 price=45.00
+2026-12-13 19:20:11,081 [CATALOG2] 172.19.0.6 - - [13/Dec/2026 19:20:11] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,125 [CATALOG2] update id=5 received on backup -> forwarding to primary
+2026-12-13 19:20:11,178 [CATALOG2] replicated id=5 from primary -> qty=7 price=45.00
+2026-12-13 19:20:11,178 [CATALOG2] 172.19.0.3 - - [13/Dec/2026 19:20:11] "POST /replicate/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,185 [CATALOG2] 172.19.0.4 - - [13/Dec/2026 19:20:11] "PUT /update/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,252 [CATALOG2] info id=5 -> 'How to finish Project 3 on time' qty=7 price=45.00
+2026-12-13 19:20:11,253 [CATALOG2] 172.19.0.5 - - [13/Dec/2026 19:20:11] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,310 [CATALOG2] replicated id=5 from primary -> qty=6 price=45.00
+2026-12-13 19:20:11,311 [CATALOG2] 172.19.0.3 - - [13/Dec/2026 19:20:11] "POST /replicate/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,349 [CATALOG2] info id=5 -> 'How to finish Project 3 on time' qty=6 price=45.00
+2026-12-13 19:20:11,349 [CATALOG2] 172.19.0.6 - - [13/Dec/2026 19:20:11] "GET /info/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,357 [CATALOG2] update id=7 received on backup -> forwarding to primary
+2026-12-13 19:20:11,419 [CATALOG2] replicated id=7 from primary -> qty=19 price=28.00
+2026-12-13 19:20:11,420 [CATALOG2] 172.19.0.3 - - [13/Dec/2026 19:20:11] "POST /replicate/7 HTTP/1.1" 200 -
+2026-12-13 19:20:11,426 [CATALOG2] 172.19.0.1 - - [13/Dec/2026 19:20:11] "PUT /update/7 HTTP/1.1" 200 -
+2026-12-13 19:20:11,454 [CATALOG2] info id=7 -> 'Spring in the Pioneer Valley' qty=19 price=28.00
+2026-12-13 19:20:11,454 [CATALOG2] 172.19.0.1 - - [13/Dec/2026 19:20:11] "GET /info/7 HTTP/1.1" 200 -
+2026-12-13 19:20:11,514 [CATALOG2] info id=99 -> not found
+2026-12-13 19:20:11,514 [CATALOG2] 172.19.0.6 - - [13/Dec/2026 19:20:11] "[33mGET /info/99 HTTP/1.1[0m" 404 -
 
 
 ----- ORDER1 LOG -----
@@ -400,6 +499,11 @@ GET :5000/info/99 -> HTTP 404   [X-Cache: MISS, served by: http://catalog1:5001]
 2026-12-13 19:19:37,978 [ORDER1] 172.19.0.5 - - [13/Dec/2026 19:19:37] "POST /replicate_order HTTP/1.1" 200 -
 2026-12-13 19:19:38,139 [ORDER1] bought book 'How to finish Project 3 on time' (order 3dba0717)
 2026-12-13 19:19:38,139 [ORDER1] 172.19.0.6 - - [13/Dec/2026 19:19:38] "POST /purchase/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,203 [ORDER1] bought book 'How to finish Project 3 on time' (order c3e27f86)
+2026-12-13 19:20:11,203 [ORDER1] 172.19.0.6 - - [13/Dec/2026 19:20:11] "POST /purchase/5 HTTP/1.1" 200 -
+2026-12-13 19:20:11,330 [ORDER1] replicated order 478e097f ('How to finish Project 3 on time') from peer
+2026-12-13 19:20:11,330 [ORDER1] 172.19.0.5 - - [13/Dec/2026 19:20:11] "POST /replicate_order HTTP/1.1" 200 -
+2026-12-13 19:20:11,489 [ORDER1] 172.19.0.6 - - [13/Dec/2026 19:20:11] "[33mPOST /purchase/99 HTTP/1.1[0m" 404 -
 
 
 ----- ORDER2 LOG -----
@@ -417,3 +521,8 @@ GET :5000/info/99 -> HTTP 404   [X-Cache: MISS, served by: http://catalog1:5001]
 2026-12-13 19:19:38,137 [ORDER2] replicated order 3dba0717 ('How to finish Project 3 on time') from peer
 2026-12-13 19:19:38,138 [ORDER2] 172.19.0.4 - - [13/Dec/2026 19:19:38] "POST /replicate_order HTTP/1.1" 200 -
 2026-12-13 19:19:38,395 [ORDER2] 172.19.0.6 - - [13/Dec/2026 19:19:38] "[33mPOST /purchase/99 HTTP/1.1[0m" 404 -
+2026-12-13 19:20:11,201 [ORDER2] replicated order c3e27f86 ('How to finish Project 3 on time') from peer
+2026-12-13 19:20:11,202 [ORDER2] 172.19.0.4 - - [13/Dec/2026 19:20:11] "POST /replicate_order HTTP/1.1" 200 -
+2026-12-13 19:20:11,331 [ORDER2] bought book 'How to finish Project 3 on time' (order 478e097f)
+2026-12-13 19:20:11,331 [ORDER2] 172.19.0.6 - - [13/Dec/2026 19:20:11] "POST /purchase/5 HTTP/1.1" 200 -
+
